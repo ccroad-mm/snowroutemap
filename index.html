@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>춘천시 제설노선도 v3.5 (기능 유지 · 선굵기 상한 6 · 라벨 임계줌 14)</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.css"/>
+  <style>
+    html, body { height: 100%; margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, "Noto Sans KR", sans-serif; }
+    #app { display: grid; grid-template-rows: auto 1fr; height: 100%; }
+    header { padding: 8px 12px; border-bottom: 1px solid #e5e7eb; display:flex; gap:12px; align-items: center; flex-wrap: wrap; }
+    header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+    header .controls { display:flex; gap:10px; align-items:center; flex-wrap: wrap; }
+    .btn { padding: 6px 10px; border-radius: 8px; border: 1px solid #d1d5db; background: #fff; cursor: pointer; }
+    .btn[disabled] { opacity: 0.5; cursor: not-allowed; }
+    .btn:hover { background:#f3f4f6; }
+    #map { width: 100%; height: calc(100vh - 58px); }
+    .badge { padding: 3px 8px; border:1px solid #d1d5db; border-radius: 999px; font-size: 12px; background:#f8fafc; }
+    .toggle-box{ background:#fff;border:1px solid #d1d5db;border-radius:8px;padding:6px 10px;display:inline-flex;gap:6px;align-items:center;box-shadow:0 2px 6px rgba(0,0,0,.05) }
+    .modal { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,0.35); z-index: 1000; }
+    .modal.active { display: flex; }
+    .card { width: 420px; max-width: calc(100vw - 24px); background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.08); padding: 16px; }
+    .card h2 { margin: 0 0 8px 0; font-size: 16px; }
+    .field { display: grid; gap: 6px; margin-top: 10px; }
+    .field label { font-size: 13px; color: #374151; }
+    .input, .select, .textarea { padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 8px; }
+    .textarea { width:100%; min-height: 240px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; font-size:12px; }
+    .row { display:flex; gap:10px; margin-top: 12px; }
+    .small { font-size: 12px; color: #6b7280; margin-top: 6px; }
+    .legend { position:absolute; right:12px; bottom:12px; background:#fff; border:1px solid #e5e7eb; border-radius:12px; padding:12px 14px; font-size:14px; line-height:1.6; z-index:1001; box-shadow:0 2px 6px rgba(0,0,0,0.08); }
+    .legend .item{ display:flex; align-items:center; gap:8px; margin:4px 0; }
+    .swatch{ width:18px; height:6px; border-radius:3px; background:#000 }
+    .name-label { font: 13px/1.3 "Noto Sans KR", system-ui; white-space:nowrap }
+    .name-badge { display:inline-flex; align-items:center; gap:6px; padding:3px 10px; border-radius:999px; background: rgba(255,255,255,0.94); border:1px solid #e5e7eb; box-shadow:0 1px 3px rgba(0,0,0,0.08) }
+    .name-badge i { width:12px; height:12px; border-radius:50%; display:inline-block; box-shadow:0 0 0 2px rgba(255,255,255,0.85) inset }
+    .mgr { display:flex; flex-direction: column; gap:8px; }
+    .mgr .row { align-items:center; }
+    .mgr .row input[type="text"]{ flex: 1; }
+    .mgr .row .id { width: 110px; font-size:12px; color:#6b7280; }
+    .mgr .row .color { width: 40px; height: 32px; padding:0; }
+    .mgr .row .del { margin-left:auto; }
+    @media print { header, .legend, .leaflet-control-container { display:none !important; } #map { height: auto; } body { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <header>
+      <h1>춘천시 제설노선도 (분류 편집 + 배지형 노선명)</h1>
+      <div class="controls">
+        <button id="loginBtn" class="btn">노선 편집(로그인)</button>
+        <span class="badge" id="statusBadge">보기 전용</span>
+        <button id="catMgrBtn" class="btn" disabled>분류 편집</button>
+        <button id="importBtn" class="btn">GeoJSON 불러오기</button>
+        <input type="file" id="fileInput" accept=".geojson,.json" style="display:none" />
+        <button id="exportBtn" class="btn">GeoJSON 저장</button>
+        <button id="clearBtn" class="btn" disabled>모두 지우기</button>
+      </div>
+    </header>
+    <div id="map"></div>
+  </div>
+
+<!-- 로그인 모달 -->
+<div id="loginModal" class="modal" role="dialog" aria-modal="true">
+  <div class="card">
+    <h2>편집 로그인</h2>
+    <!-- 안내 문구 제거됨 -->
+    <div class="field">
+      <label for="uid">아이디</label>
+      <input id="uid" class="input" placeholder="" />
+    </div>
+    <div class="field">
+      <label for="upw">비밀번호</label>
+      <input id="upw" type="password" class="input" placeholder="" />
+    </div>
+    <div class="row">
+      <button id="cancelLogin" class="btn" style="flex:1">취소</button>
+      <button id="doLogin" class="btn" style="flex:1">로그인</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  // 로그인 버튼 클릭 이벤트
+  document.getElementById('doLogin').addEventListener('click', function () {
+    const uid = document.getElementById('uid').value.trim();
+    const upw = document.getElementById('upw').value.trim();
+
+    if (uid === 'admin' && upw === 'ehfhrhksfl1!') {
+      // 로그인 성공
+      document.getElementById('loginModal').style.display = 'none';
+      alert('로그인 성공! 편집 기능이 활성화됩니다.');
+      // 편집 모드 활성화 함수가 있다면 실행
+      if (typeof enableEditingMode === 'function') enableEditingMode();
+    } else {
+      alert('아이디 또는 비밀번호가 올바르지 않습니다.');
+    }
+  });
+
+  // 취소 버튼 클릭 시 로그인창 닫기
+  document.getElementById('cancelLogin').addEventListener('click', function () {
+    document.getElementById('loginModal').style.display = 'none';
+  });
+</script>
+
+
+  <!-- 속성 편집 모달 -->
+  <div id="attrModal" class="modal" role="dialog" aria-modal="true">
+    <div class="card">
+      <h2>노선 속성</h2>
+      <div class="field"><label for="routeName">노선명</label><input id="routeName" class="input" placeholder="예) 1, 1-1, 2, 2-2 ·····" /></div>
+      <div class="field"><label for="category">분류</label><select id="category" class="select"></select></div>
+      <div class="row"><button id="cancelAttr" class="btn" style="flex:1">닫기</button><button id="saveAttr" class="btn" style="flex:1">저장</button></div>
+      <div class="small">선/면을 클릭하면 속성을 편집할 수 있습니다.</div>
+    </div>
+  </div>
+
+  <!-- 분류 편집 모달 -->
+  <div id="catModal" class="modal" role="dialog" aria-modal="true">
+    <div class="card">
+      <h2>분류 편집</h2>
+      <div id="catList" class="mgr"></div>
+      <div class="row">
+        <button id="addCat" class="btn">분류 추가</button>
+        <div style="flex:1"></div>
+        <button id="closeCat" class="btn">닫기</button>
+        <button id="saveCat" class="btn">저장</button>
+      </div>
+      <div class="small">· 이름/색을 수정할 수 있습니다. · 분류 삭제 시 해당 분류의 모든 노선이 영구 삭제됩니다.</div>
+    </div>
+  </div>
+
+  <!-- 범례: 체크박스 + 색 스와치 + 라벨 (동적으로 생성) -->
+  <div class="legend" id="legend"></div>
+
+  <!-- 내보내기(복사) 모달 (다운로드 차단 환경 폴백) -->
+  <div id="exportModal" class="modal" role="dialog" aria-modal="true">
+    <div class="card">
+      <h2>GeoJSON 복사 저장</h2>
+      <div class="small">다운로드가 차단된 환경입니다. 아래 내용을 복사해서 <b>snow_routes_cc.geojson</b> 파일로 저장하세요.</div>
+      <textarea id="exportText" class="textarea" spellcheck="false"></textarea>
+      <div class="row">
+        <button id="copyExport" class="btn">모두 복사</button>
+        <div style="flex:1"></div>
+        <button id="closeExport" class="btn">닫기</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js"></script>
+  <script src="https://unpkg.com/@turf/turf@6/turf.min.js"></script>
+  <script>
+    // 지도
+    const map = L.map('map', { zoomControl: true }).setView([37.886, 127.735], 11);
+
+    // 라벨 표시 임계 줌 (요청: 14)
+    const Z_LABEL_ON = 14;
+
+    // 선 굵기 상한(기존 12 → 6)
+    const MAX_WEIGHT = 6; // 상한
+
+    // 프로젝트별 저장 키
+    var MAP_ID = 'snow_routes_cc_v35';
+    var FEATURES_KEY = MAP_ID + ':features';
+    var FILTERS_KEY  = MAP_ID + ':filters';
+    var CAT_KEY      = MAP_ID + ':categories';
+
+    const baseNoLabels = L.tileLayer('https://{s}.basemaps.cartocdn.com/light_nolabels/{z}/{x}/{y}{r}.png', { subdomains: 'abcd', maxZoom: 19, attribution: '&copy; OpenStreetMap contributors, © CARTO (no-labels)' }).addTo(map);
+    const baseOSM = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' });
+
+    // 위치정보(라벨 있는 지도) 토글: 좌상단
+    const labelCtrl = L.control({position:'topleft'});
+    labelCtrl.onAdd = function(){ const div = L.DomUtil.create('div','toggle-box'); div.innerHTML = '<label><input id="toggleLabels" type="checkbox"/> 위치정보 표시</label>'; return div; };
+    labelCtrl.addTo(map);
+
+    // 노선명 표시 토글: 우상단(줌컨트롤과 겹치지 않음)
+    const nameToggleCtrl = L.control({position:'topright'});
+    nameToggleCtrl.onAdd = function(){ const div = L.DomUtil.create('div','toggle-box'); div.innerHTML = '<label><input id="toggleNames" type="checkbox" checked /> 노선명 표시</label>'; return div; };
+    nameToggleCtrl.addTo(map);
+
+    // 레이어/그룹
+    const drawnItems = new L.FeatureGroup();
+    map.addLayer(drawnItems);
+
+    // 편집 제어
+    let drawControl = null; let isEditor = false;
+    function enableEditorUI(){ if (drawControl) return; drawControl = new L.Control.Draw({ draw: { polygon: { allowIntersection: false, showArea: true }, polyline: {}, rectangle: true, circle: false, circlemarker: false, marker: true }, edit: { featureGroup: drawnItems } }); map.addControl(drawControl); document.getElementById('clearBtn').disabled = false; document.getElementById('statusBadge').textContent = '편집 모드'; }
+
+    // 분류 스키마
+    function defaultSchema(){ return [ {id:'city',name:'시내지역',color:'#2563eb'}, {id:'urgent',name:'긴급외곽',color:'#ef4444'}, {id:'outer',name:'외곽지역',color:'#10b981'} ]; }
+    function loadSchema(){ try{ const raw = localStorage.getItem(CAT_KEY); if (!raw) return defaultSchema(); const v = JSON.parse(raw); if (Array.isArray(v) && v.length) return v; }catch(e){} return defaultSchema(); }
+    function saveSchema(arr){ try{ localStorage.setItem(CAT_KEY, JSON.stringify(arr)); }catch(e){} }
+    let CAT_SCHEMA = loadSchema();
+
+    function catColor(cat){ const f = CAT_SCHEMA.find(c=>c.id===cat); return f ? f.color : '#2563eb'; }
+
+    function esc(s){ s = String(s); return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+    function styleFeature(layer){ const p = (layer.feature && layer.feature.properties) || {}; if (!p.category) p.category = (CAT_SCHEMA[0]||{id:'city'}).id; if (!p.color) p.color = catColor(p.category); const z = map.getZoom(); const weight = Math.max(2, Math.min(MAX_WEIGHT, Math.round(0.8 * (z - 9) + 3))); if (layer.setStyle){ layer.setStyle({ color: p.color, weight: weight, opacity: 0.95 }); } }
+
+    function computeLengthKm(layer){ try{ const gj = layer.toGeoJSON(); if (gj.geometry.type === 'LineString' || gj.geometry.type === 'MultiLineString'){ return turf.length(gj, { units: 'kilometers' }); } if (gj.geometry.type === 'Polygon' || gj.geometry.type === 'MultiPolygon'){ const outline = turf.polygonToLine(gj); return turf.length(outline, { units: 'kilometers' }); } } catch(e){} return 0; }
+
+    // 라벨 위치(방식2: 뷰포트 기준 1개) + 줌 임계 적용
+    function getLabelLatLngWhole(layer){ const gj = layer.toGeoJSON(); try{ if (gj.geometry.type === 'Point'){ return L.latLng(gj.geometry.coordinates[1], gj.geometry.coordinates[0]); } if (gj.geometry.type.indexOf('LineString') !== -1){ const len = turf.length(gj, {units:'kilometers'}); const mid = turf.along(gj, Math.max(0, len/2), {units:'kilometers'}); return L.latLng(mid.geometry.coordinates[1], mid.geometry.coordinates[0]); } if (gj.geometry.type.indexOf('Polygon') !== -1){ const c = turf.centroid(gj); return L.latLng(c.geometry.coordinates[1], c.geometry.coordinates[0]); } } catch(e){} return layer.getBounds ? layer.getBounds().getCenter() : map.getCenter(); }
+    function pickMidpointFromClipped(g){ try{ if (!g || !g.geometry) return null; var type = g.geometry.type; if (type === 'LineString'){ var len = turf.length(g, {units:'kilometers'}); if (len <= 0) return null; var mid = turf.along(g, Math.max(0, len/2), {units:'kilometers'}); return L.latLng(mid.geometry.coordinates[1], mid.geometry.coordinates[0]); } if (type === 'MultiLineString'){ var coords = g.geometry.coordinates || []; var best = null; var bestLen = -1; for (var i=0;i<coords.length;i++){ var seg = { type:'Feature', geometry:{ type:'LineString', coordinates: coords[i] } }; var slen = turf.length(seg, {units:'kilometers'}); if (slen > bestLen){ bestLen = slen; best = seg; } } if (best && bestLen > 0){ var mid2 = turf.along(best, bestLen/2, {units:'kilometers'}); return L.latLng(mid2.geometry.coordinates[1], mid2.geometry.coordinates[0]); } } }catch(e){} return null; }
+    function getLabelLatLngInView(layer){ try{ var gj = layer.toGeoJSON(); if (!gj || !gj.geometry) return null; if (gj.geometry.type === 'Point' || gj.geometry.type.indexOf('Polygon') !== -1){ var center = getLabelLatLngWhole(layer); var bds = map.getBounds(); return bds.contains(center) ? center : null; } if (gj.geometry.type.indexOf('LineString') !== -1){ var b = map.getBounds(); var bbox = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]; var clipped = null; try { clipped = turf.bboxClip(gj, bbox); } catch(e) { clipped = null; } if (!clipped) return null; return pickMidpointFromClipped(clipped); } }catch(err){} return null; }
+
+    function labelsEnabled(){ const tn = document.getElementById('toggleNames'); return (tn && tn.checked && map.getZoom() >= Z_LABEL_ON); }
+
+    function attachNameBadge(layer){
+      if (!labelsEnabled()){ if (layer._nameLabel){ map.removeLayer(layer._nameLabel); layer._nameLabel=null; } return; }
+      var p = (layer.feature && layer.feature.properties) || {};
+      var name = p.routeName || '';
+      if (!name){ if (layer._nameLabel){ map.removeLayer(layer._nameLabel); layer._nameLabel=null; } return; }
+      var at = getLabelLatLngInView(layer);
+      if (!at){ if (layer._nameLabel){ map.removeLayer(layer._nameLabel); layer._nameLabel=null; } return; }
+      var dot = '<i style="background:' + (p.color || catColor(p.category || (CAT_SCHEMA[0]||{}).id)) + '"></i>';
+      var html = '<span class="name-label name-badge">' + dot + esc(name) + '</span>';
+      if (!layer._nameLabel){
+        layer._nameLabel = L.marker(at, { icon: L.divIcon({html: html, className:'', iconSize:null }), interactive:false });
+        layer._nameLabel.addTo(map);
+      } else {
+        layer._nameLabel.setLatLng(at);
+        layer._nameLabel.setIcon(L.divIcon({html: html, className:'', iconSize:null }));
+      }
+    }
+    function refreshNameBadges(){ drawnItems.eachLayer(attachNameBadge); }
+
+    function bindPopup(layer){ const p = (layer.feature && layer.feature.properties) || {}; const name = p.routeName || '(미지정)'; const cat = p.category || (CAT_SCHEMA[0]||{id:'city'}).id; const lengthVal = (p.lengthKm != null ? p.lengthKm : computeLengthKm(layer)); const catName = (CAT_SCHEMA.find(c=>c.id===cat)||{name:'(분류없음)'}).name; const html = '' + '<div style="min-width:240px">' + '<div><b>' + esc(name) + '</b></div>' + '<div class="small">분류: ' + esc(catName) + '</div>' + '<div class="small">길이: ' + (Number(lengthVal).toFixed(3)) + ' km</div>' + (isEditor ? '<div style="margin-top:6px"><button class="btn btn-mini" data-action="edit-attr">속성 편집</button></div>' : '') + '</div>'; layer.bindPopup(html); const onPopupOpen = function(e){ const btn = e.popup._contentNode.querySelector('[data-action="edit-attr"]'); if(btn){ btn.addEventListener('click', function(){ openAttrModal(layer); }, { once:true }); } }; layer.off('popupopen', onPopupOpen).on('popupopen', onPopupOpen);
+    }
+
+    function applyCategoryFilters(){ var checked = Array.prototype.slice.call(document.querySelectorAll('#legend input[type="checkbox"]')).filter(function(c){ return c.checked; }).map(function(c){ return c.value; }); drawnItems.eachLayer(function(l){ var p = (l.feature && l.feature.properties) || {}; var cat = p.category || (CAT_SCHEMA[0]||{}).id; var show = checked.indexOf(cat) !== -1; if (l._path) l._path.style.display = show ? '' : 'none'; if (l._nameLabel && l._nameLabel._icon) l._nameLabel._icon.style.display = show ? '' : 'none'; }); try{ localStorage.setItem(FILTERS_KEY, JSON.stringify(checked)); }catch(e){} }
+
+
+    // 모든 라벨 제거 및 안전망 훅
+    function removeAllNameLabels(){ drawnItems.eachLayer(function(l){ if (l._nameLabel){ map.removeLayer(l._nameLabel); l._nameLabel=null; } }); }
+    drawnItems.on('layerremove', function(e){ var l = e.layer; if (l && l._nameLabel){ map.removeLayer(l._nameLabel); l._nameLabel=null; } });
+
+    // 드로우 이벤트
+    map.on(L.Draw.Event.CREATED, function (e) { if (!isEditor) return; const layer = e.layer; layer.feature = layer.feature || { type:'Feature', properties:{} }; const props = layer.feature.properties; if (!props.category) props.category = (CAT_SCHEMA[0]||{id:'city'}).id; if (!props.color) props.color = catColor(props.category); if (!props.routeName) props.routeName = ''; const gj = layer.toGeoJSON(); if (gj.geometry && (gj.geometry.type.indexOf('LineString') !== -1 || gj.geometry.type.indexOf('Polygon') !== -1)){ props.lengthKm = computeLengthKm(layer); } styleFeature(layer); bindPopup(layer); drawnItems.addLayer(layer); attachNameBadge(layer); });
+
+    map.on(L.Draw.Event.EDITED, function (e) { if (!isEditor) return; e.layers.eachLayer(function(layer){ if (!layer.feature) layer.feature = { type:'Feature', properties:{} }; const gj = layer.toGeoJSON(); if (gj.geometry && (gj.geometry.type.indexOf('LineString') !== -1 || gj.geometry.type.indexOf('Polygon') !== -1)){ layer.feature.properties.lengthKm = computeLengthKm(layer); } const p = layer.feature.properties; if (!p.color) p.color = catColor(p.category || (CAT_SCHEMA[0]||{}).id); styleFeature(layer); bindPopup(layer); attachNameBadge(layer); }); });
+
+    map.on(L.Draw.Event.DELETED, function (e) { if (!isEditor) return; e.layers.eachLayer(function(l){ if (l._nameLabel){ map.removeLayer(l._nameLabel); l._nameLabel=null; } }); });
+
+    // 표시 갱신(raf) + 줌/이동 시 라벨 재평가
+    let rafId = null; function scheduleUpdate(){ if (rafId) return; rafId = requestAnimationFrame(function(){ rafId = null; const z = map.getZoom(); const dynamic = Math.max(2, Math.min(MAX_WEIGHT, Math.round(0.6 * (z - 11) + 2))); drawnItems.eachLayer(function(l){ if (l instanceof L.Polyline || l instanceof L.Polygon) { const p = (l.feature && l.feature.properties) || {}; const color = p.color || catColor(p.category || (CAT_SCHEMA[0]||{}).id); l.setStyle({ color: color, weight: dynamic, opacity: 0.95 }); } attachNameBadge(l); }); }); }
+    map.on('zoomend moveend', scheduleUpdate);
+
+    // 분류 편집 UI
+    const catModal = document.getElementById('catModal'); const catList = document.getElementById('catList');
+    function openCatMgr(){ if (!isEditor){ alert('편집 모드에서만 사용 가능합니다. (로그인 필요)'); return; } renderCatList(); catModal.classList.add('active'); }
+    function closeCatMgr(){ catModal.classList.remove('active'); }
+
+    function renderCatList(){ catList.innerHTML=''; CAT_SCHEMA.forEach((c,idx)=>{ const row = document.createElement('div'); row.className='row'; row.innerHTML = '<span class="id">'+esc(c.id)+'</span>' + '<input type="text" class="name input" value="'+esc(c.name)+'" />' + '<input type="color" class="color" value="'+c.color+'" />' + '<button class="btn del">삭제</button>'; row.querySelector('.del').addEventListener('click', function(){ let affected = 0; drawnItems.eachLayer(l=>{ const p=(l.feature&&l.feature.properties)||{}; if ((p.category||'')===c.id) affected++; }); if (!confirm('"'+c.name+'" 분류의 노선 '+affected+'개가 영구 삭제됩니다. 진행할까요?')) return; const toRemove = []; drawnItems.eachLayer(l=>{ const p=(l.feature&&l.feature.properties)||{}; if ((p.category||'')===c.id) toRemove.push(l); }); toRemove.forEach(l=>{ if (l._nameLabel){ map.removeLayer(l._nameLabel); l._nameLabel=null; } drawnItems.removeLayer(l); }); CAT_SCHEMA.splice(idx,1); saveSchema(CAT_SCHEMA); buildLegend(); applyCategoryFilters(); rebuildCatSelect(); refreshNameBadges(); renderCatList(); }); row.querySelector('.name').addEventListener('input', function(ev){ c.name = ev.target.value; }); row.querySelector('.color').addEventListener('input', function(ev){ c.color = ev.target.value; drawnItems.eachLayer(l=>{ const p=(l.feature&&l.feature.properties)||{}; if ((p.category||'')===c.id){ p.color = c.color; styleFeature(l); attachNameBadge(l); } }); buildLegend(); applyCategoryFilters(); }); catList.appendChild(row); }); }
+
+    function addCategory(){ let base='cat'+(Date.now().toString(36).slice(-4)); let id=base; let n=1; while (CAT_SCHEMA.find(c=>c.id===id)) { id=base+'_'+(n++); } CAT_SCHEMA.push({id:id, name:'새 분류', color:'#8888ff'}); renderCatList(); rebuildCatSelect(); buildLegend(); }
+
+    document.getElementById('catMgrBtn').addEventListener('click', openCatMgr);
+    document.getElementById('closeCat').addEventListener('click', closeCatMgr);
+    document.getElementById('saveCat').addEventListener('click', function(){ saveSchema(CAT_SCHEMA); drawnItems.eachLayer(l=>{ const p=(l.feature&&l.feature.properties)||{}; p.color = catColor(p.category|| (CAT_SCHEMA[0]||{}).id); styleFeature(l); attachNameBadge(l); }); buildLegend(); applyCategoryFilters(); rebuildCatSelect(); closeCatMgr(); });
+    document.getElementById('addCat').addEventListener('click', addCategory);
+
+    function rebuildCatSelect(){ const sel = document.getElementById('category'); if (!sel) return; sel.innerHTML = ''; CAT_SCHEMA.forEach(c=>{ const opt = document.createElement('option'); opt.value=c.id; opt.textContent=c.name; sel.appendChild(opt); }); }
+
+    // 일반 이벤트
+    document.addEventListener('change', function(e){
+      if (e.target && e.target.id === 'toggleLabels'){
+        var on = e.target.checked;
+        if (on){ if (map.hasLayer(baseNoLabels)) map.removeLayer(baseNoLabels); if (!map.hasLayer(baseOSM)) baseOSM.addTo(map); }
+        else { if (map.hasLayer(baseOSM)) map.removeLayer(baseOSM); if (!map.hasLayer(baseNoLabels)) baseNoLabels.addTo(map); }
+      }
+      if (e.target && e.target.id && e.target.id.indexOf('legend-cat-') === 0){ applyCategoryFilters(); }
+      if (e.target && e.target.id === 'toggleNames'){ refreshNameBadges(); }
+    });
+
+    // 로그인/속성 모달 제어
+    const loginBtn = document.getElementById('loginBtn'); const importBtn = document.getElementById('importBtn'); const exportBtn = document.getElementById('exportBtn'); const clearBtn  = document.getElementById('clearBtn'); const fileInput = document.getElementById('fileInput');
+    const loginModal = document.getElementById('loginModal'); const cancelLogin = document.getElementById('cancelLogin'); const doLogin = document.getElementById('doLogin');
+    const attrModal = document.getElementById('attrModal'); const routeNameInput = document.getElementById('routeName'); const catSelect = document.getElementById('category'); const cancelAttr = document.getElementById('cancelAttr'); const saveAttr = document.getElementById('saveAttr'); let currentLayerForAttr = null;
+
+    function openLogin(){ loginModal.classList.add('active'); setTimeout(function(){ document.getElementById('uid').focus(); }, 0); }
+    function closeLogin(){ loginModal.classList.remove('active'); }
+
+    loginBtn.addEventListener('click', openLogin); cancelLogin.addEventListener('click', closeLogin); doLogin.addEventListener('click', function(){ const id = document.getElementById('uid').value.trim(); const pw = document.getElementById('upw').value.trim(); if (id === 'admin' && pw === 'ehfhrhksfl1!'){ isEditor = true; enableEditorUI(); document.getElementById('catMgrBtn').disabled = false; document.getElementById('clearBtn').disabled = false; closeLogin(); } else { alert('아이디 또는 비밀번호가 올바르지 않습니다.'); } });
+
+    function openAttrModal(layer){ if (!layer) return; if (!isEditor){ alert('편집 모드에서만 사용 가능합니다. (로그인 필요)'); return; } currentLayerForAttr = layer; const p = (layer.feature && layer.feature.properties) || {}; routeNameInput.value = p.routeName || ''; rebuildCatSelect(); catSelect.value = String(p.category || (CAT_SCHEMA[0]||{}).id); attrModal.classList.add('active'); routeNameInput.focus(); }
+    cancelAttr.addEventListener('click', function(){ attrModal.classList.remove('active'); currentLayerForAttr=null; });
+    saveAttr.addEventListener('click', function(){ if (!currentLayerForAttr) return; const p = (currentLayerForAttr.feature && currentLayerForAttr.feature.properties) || (currentLayerForAttr.feature = { type:'Feature', properties:{} }).properties; const prevCat = p.category; p.routeName = routeNameInput.value.trim(); p.category = catSelect.value; if (prevCat !== p.category){ p.color = catColor(p.category); } styleFeature(currentLayerForAttr); bindPopup(currentLayerForAttr); attachNameBadge(currentLayerForAttr); attrModal.classList.remove('active'); currentLayerForAttr = null; applyCategoryFilters(); });
+
+    drawnItems.on('click', function(e){ if (isEditor) openAttrModal(e.layer); });
+
+    // 파일 입출력
+    importBtn.addEventListener('click', function(){ fileInput.click(); });
+    fileInput.addEventListener('change', function(e){ const f = e.target.files[0]; if (!f) return; const reader = new FileReader(); reader.onload = function(evt){ try{ let gj = JSON.parse(evt.target.result); removeAllNameLabels(); drawnItems.clearLayers(); L.geoJSON(gj, { style: function(feat){ feat.properties = feat.properties || {}; if (!feat.properties.category) feat.properties.category = (CAT_SCHEMA[0]||{id:'city'}).id; if (!feat.properties.color) feat.properties.color = catColor(feat.properties.category); return { color: feat.properties.color, weight: 4, opacity: 0.95 }; }, onEachFeature: function(feature, layer){ if (!feature.properties) feature.properties = {}; if (feature.properties.lengthKm == null){ const g = layer.toGeoJSON(); if (g.geometry && (g.geometry.type.indexOf('LineString') !== -1 || g.geometry.type.indexOf('Polygon') !== -1)){ feature.properties.lengthKm = computeLengthKm(layer); } } layer.feature = feature; bindPopup(layer); } }).eachLayer(function(l){ drawnItems.addLayer(l); attachNameBadge(l); }); } catch(err){ alert('유효한 GeoJSON 파일이 아닙니다.'); } }; reader.readAsText(f, 'utf-8'); e.target.value = ''; });
+
+    exportBtn.addEventListener('click', function(){
+      try{
+        const data = drawnItems.toGeoJSON();
+        if (!data || !data.features || !data.features.length){
+          alert('내보낼 도형이 없습니다. (레이어가 비어 있음)');
+          return;
+        }
+        const json = JSON.stringify(data, null, 2);
+        const filename = 'snow_routes_cc.geojson';
+
+        // 1) 표준 다운로드 (Blob + a[download])
+        const blob = new Blob([json], { type: 'application/json' });
+        const a = document.createElement('a');
+        if ('download' in a) {
+          const url = URL.createObjectURL(blob);
+          a.href = url;
+          a.download = filename;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          return;
+        }
+
+        // 2) 데이터 URI 새 탭 열기
+        const win = window.open('data:application/json;charset=utf-8,' + encodeURIComponent(json), '_blank');
+        if (win && !win.closed) return;
+
+        // 3) 최종 대안: 모달 복사
+        const exportModal = document.getElementById('exportModal');
+        const exportText = document.getElementById('exportText');
+        exportText.value = json;
+        exportModal.classList.add('active');
+        exportText.focus();
+        exportText.select();
+      }catch(err){
+        console.warn('Export failed', err);
+        alert('GeoJSON 내보내기에 실패했습니다. 콘솔 로그를 확인하세요.');
+      }
+    });
+
+    clearBtn.addEventListener('click', function(){
+      if (!isEditor) { alert('편집 모드에서만 사용 가능합니다.'); return; }
+      if (!confirm('모든 도형을 삭제하시겠습니까?')) return;
+      removeAllNameLabels();
+      drawnItems.clearLayers();
+    });
+
+    // 내보내기 모달 제어
+    (function(){
+      const exportModal = document.getElementById('exportModal');
+      const closeExport = document.getElementById('closeExport');
+      const copyExport  = document.getElementById('copyExport');
+      const exportText  = document.getElementById('exportText');
+      if (closeExport) closeExport.addEventListener('click', function(){ exportModal.classList.remove('active'); });
+      if (copyExport)  copyExport.addEventListener('click', function(){ exportText.focus(); exportText.select(); document.execCommand('copy'); });
+    })();
+
+    // 범례 생성/필터
+    function buildLegend(){ var legend = document.getElementById('legend'); if (!legend) return; legend.innerHTML = ''; var saved = null; try{ saved = JSON.parse(localStorage.getItem(FILTERS_KEY) || 'null'); }catch(e){} var checkedSet = Array.isArray(saved) ? saved : CAT_SCHEMA.map(c=>c.id); CAT_SCHEMA.forEach(function(d){ var wrap = document.createElement('div'); wrap.className = 'item'; var id = 'legend-cat-' + d.id; wrap.innerHTML = '<label for="'+id+'" style="display:flex;align-items:center;gap:8px;cursor:pointer">' + '<input type="checkbox" id="'+id+'" value="'+d.id+'" '+ (checkedSet.indexOf(d.id)!==-1 ? 'checked' : '') + ' />' + '<span class="swatch" style="background:'+d.color+'"></span>' + '<span>'+esc(d.name)+'</span>' + '</label>'; legend.appendChild(wrap); }); }
+
+    function buildInitial(){ buildLegend(); applyCategoryFilters(); rebuildCatSelect(); }
+
+    // 초기화
+    buildInitial();
+
+    // 줌 변경 시 라벨 재평가(임계 적용)
+    map.on('zoomend', refreshNameBadges);
+
+  </script>
+</body>
+</html>

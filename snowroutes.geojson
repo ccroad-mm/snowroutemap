@@ -1,0 +1,69 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "category": "city",
+        "color": "#2563eb",
+        "routeName": "1-1",
+        "lengthKm": 3.630321577175537
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            127.718339,
+            37.864351
+          ],
+          [
+            127.724133,
+            37.869162
+          ],
+          [
+            127.733016,
+            37.876649
+          ],
+          [
+            127.746792,
+            37.880138
+          ],
+          [
+            127.750268,
+            37.883491
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "category": "city",
+        "color": "#2563eb",
+        "routeName": "1-2",
+        "lengthKm": 5.032456507795571
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            127.726965,
+            37.858795
+          ],
+          [
+            127.748938,
+            37.868688
+          ],
+          [
+            127.759581,
+            37.878038
+          ],
+          [
+            127.756834,
+            37.89057
+          ]
+        ]
+      }
+    }
+  ]
+}
